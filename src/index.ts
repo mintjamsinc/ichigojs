@@ -13,4 +13,5 @@ export type { IchigoComponentOptions, PropOptions, PropsDeclaration } from './ic
 export { IchigoElement } from './ichigo/components/IchigoElement';
 
 export type { VEmitOptions } from './ichigo/VEmitOptions';
+export type { VApplicationOptions, VLifecycleContext, VLifecycleHook } from './ichigo/VApplicationOptions';
 

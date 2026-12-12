@@ -3,7 +3,7 @@
 import { ExpressionUtils } from "./util/ExpressionUtils";
 import { VLogger } from "./util/VLogger";
 import { VLogManager } from "./util/VLogManager";
-import { VApplicationOptions, VComputedDefinition } from "./VApplicationOptions";
+import { VApplicationOptions, VComputedDefinition, VLifecycleContext, VLifecycleHook } from "./VApplicationOptions";
 import { VEmitOptions } from "./VEmitOptions";
 import { VBindings } from "./VBindings";
 import { VNode } from "./VNode";
@@ -124,6 +124,29 @@ export class VApplication {
     static readonly #MAX_CASCADED_UPDATES = 100;
 
     /**
+     * The option names an application knows. A function under any other name is reported, so a
+     * lifecycle hook spelled the way another framework spells it is not ignored without a word.
+     */
+    static readonly #KNOWN_OPTIONS = new Set([
+        'data', 'computed', 'methods', 'watch', 'emits', 'logLevel',
+        'onMounted', 'onUnmount', 'onUnmounted',
+    ]);
+
+    /**
+     * The lifecycle hook to use for a name another framework uses.
+     */
+    static readonly #HOOK_ALIASES: Record<string, string> = {
+        mounted: 'onMounted',
+        onMount: 'onMounted',
+        beforeMount: 'onMounted',
+        created: 'onMounted',
+        beforeUnmount: 'onUnmount',
+        beforeDestroy: 'onUnmount',
+        unmounted: 'onUnmounted',
+        destroyed: 'onUnmounted',
+    };
+
+    /**
      * The custom element hosting this application when it powers a component
      * defined via defineComponent(). Set by IchigoElement before mounting.
      * Used by component-boundary features (e.g. scoped slot outlets) to reach
@@ -147,6 +170,8 @@ export class VApplication {
         // Initialize log manager and logger
         this.#logManager = new VLogManager(options.logLevel);
         this.#logger = this.#logManager.getLogger('VApplication');
+
+        this.#reportUnknownOptions(options as unknown as Record<string, unknown>);
 
         // Analyze function dependencies
         const methods: Record<string, Function> = (options.methods || {}) as Record<string, Function>;
@@ -297,6 +322,8 @@ export class VApplication {
 
         this.#logger.info('Application mounted.');
 
+        this.#callHook('onMounted');
+
         return this;
     }
 
@@ -304,8 +331,10 @@ export class VApplication {
      * Unmounts the application and cleans up resources.
      */
     unmount(): void {
-        if (this.#vNode) {
-            this.#vNode.destroy();
+        const vNode = this.#vNode;
+        if (vNode) {
+            this.#callHook('onUnmount');
+            vNode.destroy();
             this.#vNode = undefined;
         }
         this.#staleNodes.clear();
@@ -313,6 +342,54 @@ export class VApplication {
         this.#computedEffects.clear();
         this.#watcher.clear();
         this.#logger.info('Application unmounted.');
+
+        if (vNode) {
+            this.#callHook('onUnmounted', vNode);
+        }
+    }
+
+    /**
+     * Calls a lifecycle hook given in the options. A hook that throws is reported, and the mount
+     * or unmount goes on. What the hook reads is not tracked: it is not a binding.
+     * @param name The hook's option name.
+     * @param vNode The root virtual node; by default the mounted one.
+     */
+    #callHook(name: 'onMounted' | 'onUnmount' | 'onUnmounted', vNode: VNode | undefined = this.#vNode): void {
+        const hook: VLifecycleHook | undefined = this.#options[name];
+        if (!hook || !vNode) {
+            return;
+        }
+        if (typeof hook !== 'function') {
+            this.#logger.warn(`Option '${name}' is not a function and will be ignored.`);
+            return;
+        }
+        const $ctx: VLifecycleContext = {
+            element: vNode.node as HTMLElement,
+            vnode: vNode,
+            userData: vNode.userData
+        };
+        try {
+            ReactiveEffect.untracked(() => hook.call(this.#bindings?.raw, $ctx));
+        } catch (error) {
+            this.#logger.error(`Error in ${name}: ${error}`);
+        }
+    }
+
+    /**
+     * Reports a function given under an option name this application does not know. Such a
+     * function is never called, which is easy to miss when it was meant as a lifecycle hook.
+     * @param options The options as given.
+     */
+    #reportUnknownOptions(options: Record<string, unknown>): void {
+        for (const [key, value] of Object.entries(options)) {
+            if (typeof value !== 'function' || VApplication.#KNOWN_OPTIONS.has(key)) {
+                continue;
+            }
+            const hook = VApplication.#HOOK_ALIASES[key];
+            this.#logger.warn(hook
+                ? `Option '${key}' is not a lifecycle hook of ichigo.js and will not be called; use '${hook}'.`
+                : `Option '${key}' is not known and will not be called; put methods under 'methods'.`);
+        }
     }
 
     /**

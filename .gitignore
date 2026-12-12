@@ -67,6 +67,3 @@ lib-cov/
 # Markdown files (except README.md)
 *.md
 !README.md
-
-# Test directory
-test/

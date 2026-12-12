@@ -1,7 +1,35 @@
 // Copyright (c) 2025 MintJams Inc. Licensed under MIT License.
 
 import { LogLevel } from "./util/LogLevel";
+import type { VNode } from "./VNode";
 import { WatcherDictionary } from "./VWatcherOptions";
+
+/**
+ * The context an application lifecycle hook receives: the same shape as the `$ctx` of an
+ * element hook such as `@mounted`, for the element the application is mounted on.
+ */
+export interface VLifecycleContext {
+    /**
+     * The element the application is mounted on.
+     */
+    element: HTMLElement;
+
+    /**
+     * The root virtual node.
+     */
+    vnode: VNode;
+
+    /**
+     * Proxy-free storage of the root virtual node, shared with the hooks bound on the root
+     * element. Values with a close() method are closed when the application unmounts.
+     */
+    userData: Map<string, any>;
+}
+
+/**
+ * An application lifecycle hook. `this` is the same as in methods.
+ */
+export type VLifecycleHook = (this: any, $ctx: VLifecycleContext) => void;
 
 /**
  * Definition of a computed property. Either a getter function, or an object exposing both
@@ -59,6 +87,27 @@ export interface VApplicationOptions {
      * only and never blocks dispatch.
      */
     emits?: string[];
+
+    /**
+     * Called once the application has mounted: its template is rendered, `$refs` are
+     * registered, and the components it contains are expanded (each component then mounts its
+     * own template in a microtask). Runs whether or not the template binds `@mounted`; a
+     * `@mounted` bound on the root element still runs as well, after this.
+     */
+    onMounted?: VLifecycleHook;
+
+    /**
+     * Called when the application starts to unmount, before anything is torn down: the DOM and
+     * the data are still as they were. The place to close channels and remove listeners opened in
+     * `onMounted`.
+     */
+    onUnmount?: VLifecycleHook;
+
+    /**
+     * Called when the application has unmounted: the template's nodes are torn down and no
+     * longer render.
+     */
+    onUnmounted?: VLifecycleHook;
 
     /**
      * The log level for the application.

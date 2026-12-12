@@ -34,6 +34,10 @@ import { IchigoElementRegistry } from './IchigoElementRegistry';
  * </my-list>
  * ```
  *
+ * Lifecycle hooks go at the top level, beside `methods`: `onMounted` runs when
+ * the component has rendered its template, `onUnmount` when it is about to be
+ * torn down (the host element was removed), and `onUnmounted` after.
+ *
  * Props may be declared as a simple name list (`props: ['items']`) or as a
  * record with per-prop options (type / default / required / validator).
  * See {@link PropOptions} for the declaration semantics.
@@ -42,7 +46,14 @@ import { IchigoElementRegistry } from './IchigoElementRegistry';
  * @param options  Component options including template selector and optional props.
  */
 export function defineComponent(tagName: string, options: IchigoComponentOptions): void {
-    const { props = [], template, data, computed, methods, watch, emits, logLevel } = options;
+    const {
+        props = [], template, data, computed, methods, watch, emits, logLevel,
+        onMounted, onUnmount, onUnmounted, ...rest
+    } = options;
+
+    // Anything else reaches the application as given, so that it can report a function under
+    // an unknown name (a lifecycle hook spelled another way) instead of losing it here.
+    const unknownOptions = rest as Record<string, unknown>;
 
     // Normalize the props declaration: a plain name list becomes a record of
     // empty option objects so the rest of the code handles a single shape.
@@ -85,6 +96,10 @@ export function defineComponent(tagName: string, options: IchigoComponentOptions
                 watch,
                 emits,
                 logLevel,
+                onMounted,
+                onUnmount,
+                onUnmounted,
+                ...unknownOptions,
             };
         }
     }

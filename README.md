@@ -12,7 +12,7 @@ A simple and intuitive reactive framework. Lightweight, fast, and user-friendly 
 - 🎯 **Computed Properties** - Automatic dependency tracking and re-evaluation, including writable computed (`{ get, set }`)
 - 👀 **Watchers** - React to data changes with the `watch` option (`deep`, `immediate`)
 - 🔄 **Two-way Binding** - `v-model` with modifiers (`.lazy`, `.number`, `.trim`)
-- 🔌 **Lifecycle Hooks** - `@mount`, `@mounted`, `@update`, `@updated`, `@unmount`, `@unmounted` with context (`$ctx`)
+- 🔌 **Lifecycle Hooks** - `@mount`, `@mounted`, `@update`, `@updated`, `@unmount`, `@unmounted` with context (`$ctx`), and `onMounted` / `onUnmount` / `onUnmounted` options for a whole application or component
 - 💾 **userData Storage** - Proxy-free storage for third-party library instances with auto-cleanup
 - 🧩 **Components** - Reusable Web Components via `defineComponent` with `props`, `slot`, and `$emit`
 - 🔗 **Template refs** - Direct access to DOM elements and component hosts via `ref` and `$refs`
@@ -765,6 +765,48 @@ methods: {
 </div>
 ```
 
+**Application and component hooks:**
+
+Setup and teardown that belong to the whole application or component go at the
+top level of the options, beside `methods`. They run without any binding in the
+template:
+
+```javascript
+defineComponent('chat-panel', {
+  template: '#chat-panel',
+  data() { return { messages: [] }; },
+  onMounted($ctx) {
+    // The template is rendered and $refs are registered
+    this.channel = this.$markRaw(new BroadcastChannel('chat'));
+    this.channel.onmessage = (event) => this.messages.push(event.data);
+  },
+  onUnmount($ctx) {
+    // Nothing is torn down yet
+    this.channel.close();
+  }
+});
+```
+
+- `onMounted` - Called once the application has mounted: its template is
+  rendered, `$refs` are registered and the components it contains are expanded
+  (each of them mounts its own template right after, in a microtask). For a
+  component, this is when it has rendered inside its host element.
+- `onUnmount` - Called when unmounting starts, before anything is torn down
+  (`app.unmount()`, or the component's host element was removed from the DOM)
+- `onUnmounted` - Called when unmounting is complete
+
+`this` is the same as in methods, and `$ctx` is the context of the element the
+application is mounted on (`element`, `vnode`, `userData`). Its `userData` is
+shared with the hooks bound on that element, and is closed between `onUnmount`
+and `onUnmounted`. A hook that throws is reported in the console and the mount
+or unmount goes on. A `@mounted` bound on the root element still runs as well,
+after `onMounted`. A function under a name the options do not know (such as
+`mounted` or `beforeUnmount`) is never called and is reported in the console,
+with the hook to use.
+
+A component that is moved in the DOM (a `v-for` reorder) is unmounted and
+mounted again, so its hooks run again.
+
 #### v-model
 
 Two-way data binding:
@@ -1256,6 +1298,7 @@ Creates a new application instance.
 - `watch`: Object mapping property paths to watcher definitions (a callback, or `{ handler, deep, immediate }`)
 - `emits`: Optional array of event names the app/component is expected to emit via `$emit`. Emitting an undeclared event logs a development warning (validation only).
 - `logLevel`: Logging level (`'debug'` | `'info'` | `'warn'` | `'error'`)
+- `onMounted($ctx)` / `onUnmount($ctx)` / `onUnmounted($ctx)`: Lifecycle hooks of the whole application (see [Application and component hooks](#lifecycle-hooks))
 
 **Returns:** Application instance with `mount(selector)` method.
 `mount()` returns the application instance itself, so
