@@ -134,6 +134,45 @@ VDOM.createApp({
 }).mount('#app');
 ```
 
+#### Class instances
+
+Instances of your own classes are reactive in the same way, and so are
+subclasses of `Map`, `Set` and `Array`. Methods, getters and setters run on the
+reactive proxy, so what they read and write is followed:
+
+```javascript
+class User {
+  constructor(first, last) { this.first = first; this.last = last; }
+  get fullName() { return `${this.first} ${this.last}`; }
+  rename(first) { this.first = first; }
+}
+
+class Cart extends Map {
+  get total() {
+    let sum = 0;
+    for (const item of this.values()) sum += item.price;
+    return sum;
+  }
+}
+
+// {{ user.fullName }} and {{ cart.total }} follow user.rename('Bob') and cart.set(id, item)
+```
+
+The data holds a proxy of the instance, not the instance itself, so only
+changes made through the data are seen:
+
+- A write to the instance you passed in (`const u = new User(); ... u.first = 'x'`)
+  is not seen. Read it back from the data (`this.user`) and change it there.
+- An arrow function created in the constructor (`this.onTick = () => this.count++`)
+  holds the instance itself. Define it as a method and call it on the data
+  (`setInterval(() => this.counter.tick(), 1000)`).
+- `instanceof` works, but the proxy is not `===` the instance you passed in.
+
+A class that uses private fields (`#field`) or sets `Symbol.toStringTag` is
+better kept raw with `$markRaw()`: its methods cannot run on a proxy. Getters and
+setters that reach a private field still work, run on the instance itself, but
+a getter then does not follow what it reads.
+
 ### Marking Objects as Non-Reactive
 
 Use `$markRaw()` to prevent objects from being wrapped in a reactive proxy. This is useful when storing third-party library instances or large data structures that don't need reactivity.

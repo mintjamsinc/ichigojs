@@ -89,66 +89,19 @@ export class ReactiveProxy {
     }
 
     /**
-     * The traps shared by every proxy.
+     * The traps of a plain object, an array or an arguments object.
      */
     private static readonly handler: ProxyHandler<any> = {
         get(obj, key, receiver) {
-            const value = Reflect.get(obj, key);
-
-            // A read of data is a dependency. Function-valued members (push, Map#get, …) are
-            // accesses to behaviour, not data, so they are left out.
-            if (typeof key !== 'symbol' && typeof value !== 'function') {
-                ReactiveEffect.track(obj, key);
-            }
-
-            // If the value is an object or array, make it reactive too
-            if (typeof value === 'object' && value !== null) {
-                ReactiveProxy.inheritListeners(obj, value);
-                return ReactiveProxy.create(value);
-            }
-
-            // If the value is a function, we need to wrap it to ensure that any mutations it performs are seen
-            if (typeof value === 'function') {
-                // For arrays, we only want to wrap mutation methods, not read methods like 'slice', 'concat', etc.
-                if (Array.isArray(obj)) {
-                    if (!ReactiveProxy.ARRAY_MUTATORS.has(key as string)) {
-                        return value;
-                    }
-
-                    return function (this: any, ...args: any[]) {
-                        const result = (value as Function).apply(this === receiver ? obj : this, args);
-                        ReactiveEffect.triggerAll(obj);
-                        ReactiveProxy.notify(obj);
-                        return result;
-                    };
-                }
-
-                // For Map and Set, a mutation method changes the collection and any other
-                // method reads it
-                const mutators = ReactiveProxy.mutatorsOf(obj);
-                if (mutators) {
-                    return function (this: any, ...args: any[]) {
-                        const result = (value as Function).apply(this === receiver ? obj : this, args);
-                        if (mutators.has(key as string)) {
-                            ReactiveEffect.triggerAll(obj);
-                            ReactiveProxy.notify(obj);
-                        } else {
-                            ReactiveEffect.track(obj, ReactiveEffect.ITERATE);
-                        }
-                        return result;
-                    };
-                }
-            }
-
-            return value;
+            return ReactiveProxy.read(obj, key, ReactiveProxy.getMember(obj, key, receiver));
         },
 
-        set(obj, key, value) {
+        set(obj, key, value, receiver) {
             const stored = ReactiveProxy.unwrap(value);
             const oldValue = Reflect.get(obj, key);
             const hadKey = Reflect.has(obj, key);
             const oldLength = Array.isArray(obj) ? obj.length : 0;
-            const result = Reflect.set(obj, key, stored);
+            const result = ReactiveProxy.setMember(obj, key, stored, receiver);
 
             // Only notify if the value actually changed
             if (oldValue !== stored) {
@@ -192,16 +145,157 @@ export class ReactiveProxy {
     };
 
     /**
-     * The mutation methods of a Map or a Set, or undefined for any other object.
+     * The traps of a Map, including a subclass of Map.
      */
-    private static mutatorsOf(obj: object): ReadonlySet<string> | undefined {
-        switch (obj.constructor?.name) {
-            case 'Map':
-                return this.MAP_MUTATORS;
-            case 'Set':
-                return this.SET_MUTATORS;
+    private static readonly mapHandler: ProxyHandler<any> = ReactiveProxy.collectionHandler(ReactiveProxy.MAP_MUTATORS);
+
+    /**
+     * The traps of a Set, including a subclass of Set.
+     */
+    private static readonly setHandler: ProxyHandler<any> = ReactiveProxy.collectionHandler(ReactiveProxy.SET_MUTATORS);
+
+    /**
+     * Creates the traps of a collection. A member of Map or Set itself (size, get, set, …)
+     * works on the internal slots of the raw object, so it runs on that object: a mutation
+     * method then notifies every reader of the collection, and any other method is a read of
+     * all of it. What a subclass adds (a method, a getter) runs on the proxy like the members
+     * of a plain object, so the members of the collection it uses are seen.
+     * @param mutators The names of the methods that change the collection.
+     */
+    private static collectionHandler(mutators: ReadonlySet<string>): ProxyHandler<any> {
+        return {
+            ...ReactiveProxy.handler,
+            get(obj, key, receiver) {
+                if (!ReactiveProxy.isCollectionMember(obj, key)) {
+                    return ReactiveProxy.read(obj, key, ReactiveProxy.getMember(obj, key, receiver));
+                }
+
+                const value = Reflect.get(obj, key, obj);
+                if (typeof value !== 'function') {
+                    return ReactiveProxy.read(obj, key, value);
+                }
+                return function (this: any, ...args: any[]) {
+                    const result = (value as Function).apply(this === receiver ? obj : this, args);
+                    if (mutators.has(key as string)) {
+                        ReactiveEffect.triggerAll(obj);
+                        ReactiveProxy.notify(obj);
+                    } else {
+                        ReactiveEffect.track(obj, ReactiveEffect.ITERATE);
+                    }
+                    return result;
+                };
+            }
+        };
+    }
+
+    /**
+     * Reads a member on the proxy, so that what a getter reads is tracked too. A getter that
+     * reaches a private field (#field) cannot run on the proxy: it runs on the raw object, as
+     * it did before getters ran on the proxy.
+     * @param obj The raw object.
+     * @param key The member.
+     * @param receiver The proxy.
+     */
+    private static getMember(obj: object, key: PropertyKey, receiver: unknown): unknown {
+        try {
+            return Reflect.get(obj, key, receiver);
+        } catch (error) {
+            if (!(error instanceof TypeError)) {
+                throw error;
+            }
+            return Reflect.get(obj, key);
+        }
+    }
+
+    /**
+     * Writes a member on the proxy, so that what a setter writes is seen. A setter that
+     * reaches a private field (#field) runs on the raw object instead.
+     * @param obj The raw object.
+     * @param key The member.
+     * @param value The value to write.
+     * @param receiver The proxy.
+     */
+    private static setMember(obj: object, key: PropertyKey, value: unknown, receiver: unknown): boolean {
+        try {
+            return Reflect.set(obj, key, value, receiver);
+        } catch (error) {
+            if (!(error instanceof TypeError)) {
+                throw error;
+            }
+            return Reflect.set(obj, key, value);
+        }
+    }
+
+    /**
+     * What a read through a proxy returns: the value, after recording the read when it is
+     * data, and in its own proxy when it is an object. A mutation method of an array notifies
+     * the readers of the array.
+     * @param obj The raw object read from.
+     * @param key The member read.
+     * @param value The member's value.
+     */
+    private static read(obj: object, key: PropertyKey, value: unknown): unknown {
+        // A read of data is a dependency. Function-valued members (push, Map#get, …) are
+        // accesses to behaviour, not data, so they are left out.
+        if (typeof key !== 'symbol' && typeof value !== 'function') {
+            ReactiveEffect.track(obj, key);
+        }
+
+        // If the value is an object or array, make it reactive too
+        if (typeof value === 'object' && value !== null) {
+            ReactiveProxy.inheritListeners(obj, value);
+            return ReactiveProxy.create(value);
+        }
+
+        // For arrays, only the mutation methods are wrapped, not read methods like 'slice'
+        if (typeof value === 'function' && Array.isArray(obj) && ReactiveProxy.ARRAY_MUTATORS.has(key as string)) {
+            const proxy = ReactiveProxy.proxies.get(obj);
+            return function (this: any, ...args: any[]) {
+                const result = (value as Function).apply(this === proxy ? obj : this, args);
+                ReactiveEffect.triggerAll(obj);
+                ReactiveProxy.notify(obj);
+                return result;
+            };
+        }
+
+        return value;
+    }
+
+    /**
+     * Whether a member belongs to Map or Set itself rather than to a subclass or to Object:
+     * the prototype found right before Object.prototype holds it. Found by the chain rather
+     * than by identity, so that a collection made in another window is recognised as well.
+     * @param obj The raw collection.
+     * @param key The member.
+     */
+    private static isCollectionMember(obj: object, key: PropertyKey): boolean {
+        if (key === 'constructor') {
+            return false;
+        }
+        let proto = Object.getPrototypeOf(obj);
+        while (proto) {
+            const next = Object.getPrototypeOf(proto);
+            if (!next || !Object.getPrototypeOf(next)) {
+                return Object.prototype.hasOwnProperty.call(proto, key);
+            }
+            proto = next;
+        }
+        return false;
+    }
+
+    /**
+     * The traps for a target: those of a collection for a Map or a Set (a subclass too, whose
+     * tag is inherited), those of a plain object otherwise.
+     * @param target The raw object.
+     */
+    private static handlerOf(target: object): ProxyHandler<any> {
+        switch (Object.prototype.toString.call(target)) {
+            case '[object Map]':
+                return this.mapHandler;
+            case '[object Set]':
+                return this.setHandler;
             default:
-                return undefined;
+                return this.handler;
         }
     }
 
@@ -249,7 +343,7 @@ export class ReactiveProxy {
         if (existing) {
             return existing;
         }
-        const proxy = new Proxy(target, this.handler) as T;
+        const proxy = new Proxy(target, this.handlerOf(target)) as T;
         this.proxies.set(target, proxy);
         this.proxyToTarget.set(proxy, target);
         return proxy;
