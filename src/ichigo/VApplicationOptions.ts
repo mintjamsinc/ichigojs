@@ -115,4 +115,11 @@ export interface VApplicationOptions {
      * If not specified, the default log level will be used.
      */
     logLevel?: LogLevel;
+
+    /**
+     * The values a component receives as props, set by defineComponent. Each is bound
+     * under its name as it is given: a reactive proxy stays that proxy, and anything else
+     * is not made reactive. A key that data() also returns is data and follows data's rule.
+     */
+    propValues?: Record<string, unknown>;
 }

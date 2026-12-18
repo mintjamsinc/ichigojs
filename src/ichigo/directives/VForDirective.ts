@@ -73,6 +73,12 @@ export class VForDirective implements VDirective {
     #previousIterations: Array<{ key: any; item: any; index: number; objectKey?: string }> = [];
 
     /**
+     * Whether the loop variables of the current render take the items as they are,
+     * without wrapping them in reactive proxies. Decided per render from the source data.
+     */
+    #itemsAsIs: boolean = false;
+
+    /**
      * @param context The context for parsing the directive.
      */
     constructor(context: VDirectiveParseContext) {
@@ -244,6 +250,16 @@ export class VForDirective implements VDirective {
 
         // Get iterations from the source data
         let iterations = this.#getIterations(sourceData);
+
+        // A loop variable is the item as the source gives it: the loop passes items on and
+        // does not make them reactive. Items read from reactive data are proxies already
+        // (the proxy's get trap wraps them); items of plain data that is not reactive (raw
+        // data, an array a method builds) stay as they are. Map and Set members and
+        // iterators give the target's own values even when the collection is reactive, so
+        // those items are wrapped unless the collection is marked raw.
+        this.#itemsAsIs = typeof sourceData === 'object' && sourceData !== null &&
+            !ReactiveProxy.isReactive(sourceData) &&
+            (ReactiveProxy.isRaw(sourceData) || ReactiveProxy.isPlainData(sourceData));
 
         // If we don't have a key evaluator yet, try to create it
         const keyExpression = this.#vNode.directiveManager?.keyDirective?.expression;
@@ -467,11 +483,11 @@ export class VForDirective implements VDirective {
             // bindings.setLocal('k', 'alice')
             // bindings.setLocal('v', 1)
             this.#itemDestructure.forEach((name, i) => {
-                bindings.setLocal(name, context.item[i]);
+                bindings.setLocal(name, context.item[i], this.#itemsAsIs);
             });
         } else if (this.#itemName) {
             // Simple item binding
-            bindings.setLocal(this.#itemName, context.item);
+            bindings.setLocal(this.#itemName, context.item, this.#itemsAsIs);
         }
 
         if (this.#indexName) {

@@ -308,7 +308,8 @@ export class IchigoElement extends HTMLElement {
 
         this.#propValues[name] = value;
         if (this.#app) {
-            this.#app.bindings?.set(name, value);
+            // As it is given, like the first value (see VApplicationOptions.propValues)
+            this.#app.bindings?.setLocal(name, value, true);
         } else {
             this.#scheduleMountIfNeeded();
         }

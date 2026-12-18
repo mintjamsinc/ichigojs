@@ -87,10 +87,11 @@ export function defineComponent(tagName: string, options: IchigoComponentOptions
                         ? (data.call(ctx) as Record<string, any>)
                         : {};
 
-                    // Props are always included in data so they are reactive from the start.
-                    // User-returned values take precedence (allow transforming/defaulting props).
-                    return { ...propValues, ...userData };
+                    // Props are bound from propValues, as they are given. A key returned here
+                    // is data (transforming/defaulting a prop) and takes precedence.
+                    return userData;
                 },
+                propValues,
                 computed,
                 methods,
                 watch,

@@ -422,6 +422,24 @@ export class ReactiveProxy {
     }
 
     /**
+     * Whether the object is plain data: an array, or an object whose prototype is
+     * Object.prototype (of any window) or null. A class instance, a Map or a Set is not.
+     *
+     * @param value The object to check.
+     * @returns True if the object is a plain object or an array.
+     */
+    static isPlainData(value: object): boolean {
+        if (Array.isArray(value)) {
+            return true;
+        }
+        if (Object.prototype.toString.call(value) !== '[object Object]') {
+            return false;
+        }
+        const proto = Object.getPrototypeOf(value);
+        return proto === null || Object.getPrototypeOf(proto) === null;
+    }
+
+    /**
      * Checks if an object is marked as raw (non-reactive).
      *
      * @param obj The object to check.

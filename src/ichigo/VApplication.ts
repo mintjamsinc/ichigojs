@@ -550,6 +550,14 @@ export class VApplication {
             }
         }
 
+        // Add props as they are given: passing a value on does not make it reactive. They come
+        // before data, so that a key data() also returns is data.
+        if (this.#options.propValues) {
+            for (const [key, value] of Object.entries(this.#options.propValues)) {
+                this.#bindings.setLocal(key, value, true);
+            }
+        }
+
         // Add data properties
         if (this.#options.data) {
             // Create a $ctx context object with utility functions for data()

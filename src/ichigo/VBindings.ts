@@ -46,6 +46,13 @@ export class VBindings {
 	#localWrite: boolean = false;
 
 	/**
+	 * Flag keeping the next write through the `set` trap from wrapping an object value
+	 * in a reactive proxy. Set only by {@link setLocal} when its caller passes a value
+	 * on as it was given (e.g. a v-for item taken from plain data).
+	 */
+	#asIsWrite: boolean = false;
+
+	/**
 	 * Setters for writable computed properties. When a key registered here is assigned
 	 * through the bindings proxy (e.g. via v-model or `bindings.set`), the setter is invoked
 	 * instead of writing directly to the local store. The cached value of the computed property
@@ -144,8 +151,8 @@ export class VBindings {
 				}
 
 				// Objects and arrays are reactive; a reactive proxy received as the value stays
-				// the proxy it is
-				const newValue = typeof value === 'object' && value !== null ? ReactiveProxy.create(value) : value;
+				// the proxy it is. A value written as it is (setLocal with asIs) is not wrapped.
+				const newValue = !this.#asIsWrite && typeof value === 'object' && value !== null ? ReactiveProxy.create(value) : value;
 
 				const oldValue = Reflect.get(target, key);
 				const result = Reflect.set(target, key, newValue);
@@ -219,13 +226,17 @@ export class VBindings {
 	 * method / computed key (e.g. `t`) would otherwise clobber it.
 	 * @param key The binding name.
 	 * @param value The binding value.
+	 * @param asIs When true, an object value is stored as it is, not wrapped in a
+	 *   reactive proxy (a value that is already a proxy stays one either way).
 	 */
-	setLocal(key: string, value: any): void {
+	setLocal(key: string, value: any, asIs: boolean = false): void {
 		this.#localWrite = true;
+		this.#asIsWrite = asIs;
 		try {
 			this.#local[key] = value;
 		} finally {
 			this.#localWrite = false;
+			this.#asIsWrite = false;
 		}
 	}
 

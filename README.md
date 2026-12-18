@@ -218,6 +218,63 @@ this.bigData.push(newItem);  // Won't trigger update
 this.count++;                // Triggers update
 ```
 
+**Loops and props pass values on as they are; data and computed make them
+reactive.** The mark is on the object given to `$markRaw()` only, and reading
+through raw data never makes a proxy: `this.layout[0].cards[0].link` is the
+object itself. Where a value is put decides the rest:
+
+| Where the value goes | A reactive proxy | Any other object |
+| --- | --- | --- |
+| A `v-for` loop variable | stays that proxy | used as it is |
+| A component prop | stays that proxy | used as it is |
+| `data`, an assignment to a binding | stays that proxy | made reactive, unless it is marked raw |
+| A computed property's result | stays that proxy | made reactive, unless it is marked raw |
+
+So an item of raw data reaches a method, or a component, as the object itself,
+and it can be handed to `structuredClone` or `postMessage`:
+
+```html
+<!-- layout = this.$markRaw([{ cards: [{ link: { appId, options } }] }]) -->
+<section v-for="section in layout">
+  <button v-for="card in section.cards" @click="open(card.link)">…</button>
+  <app-card v-for="card in section.cards" :link="card.link"></app-card>
+</section>
+```
+
+```javascript
+open(link) {
+  structuredClone(link.options);  // the plain object, not a proxy
+}
+```
+
+- Putting the same item into data (`this.picked = card`) makes it reactive
+  there, as data always does; mark the item itself to keep it raw.
+- A component that copies a prop into its own `data()` gets a reactive value,
+  for the same reason.
+- A reactive object put into raw data (for example `shared: this.shared`)
+  stays reactive.
+- A prop given reactive data is that data: a write to it in the component
+  updates the parent too.
+
+Items read from reactive data are reactive already, so a loop over reactive
+data, or over an array built from it (`items.filter(...)`, a computed), stays
+reactive. A `Map`, a `Set` and iterators such as `map.values()` are the
+exception: their members give the collection's own values even when the
+collection is reactive, so their items are made reactive unless the collection
+is marked raw.
+
+An array a method builds from a reactive `Map` or `Set` therefore holds the
+values themselves, and a write to them inside the loop does not update the
+view. Loop over the collection, or over `map.values()`, instead:
+
+```html
+<!-- v.n++ updates the view -->
+<div v-for="v in map.values()" @click="v.n++">{{ v.n }}</div>
+
+<!-- values() { return Array.from(this.map.values()); } — v.n++ does not -->
+<div v-for="v in values()" @click="v.n++">{{ v.n }}</div>
+```
+
 ### Computed Properties
 
 Computed properties automatically track their dependencies and re-evaluate when dependencies change.
@@ -1103,13 +1160,17 @@ defineComponent('my-badge', {
   prop names). Attribute values are strings, except that a declared `Boolean`
   type turns attribute presence into `true` and a declared `Number` type parses
   numeric strings.
-- Props are reactive from the start and are included in the component's data
-  automatically. Values returned from `data()` take precedence, allowing you to
-  default or transform a prop (e.g. `this.items ?? []`).
+- Props are bound in the component like its data: the template, methods and
+  watchers see them, and a new value from the parent updates the view. The value
+  is the one the parent gave: a reactive proxy stays that proxy, and anything
+  else is not made reactive (see
+  [Marking Objects as Non-Reactive](#marking-objects-as-non-reactive)). Values
+  returned from `data()` take precedence, allowing you to default or transform
+  a prop (e.g. `this.items ?? []`); such a value is data, and reactive.
 
 > ⚠️ **Object props are shared references** (same as Vue): when the parent
-> passes an object or array, the component receives the parent's reactive proxy
-> itself. Mutating a nested property from inside the component
+> passes an object or array of its reactive data, the component receives the
+> parent's reactive proxy itself. Mutating a nested property from inside the component
 > (e.g. `this.user.name = '...'`) also updates the parent's state. Reassigning
 > the prop itself (`this.user = {...}`) stays local to the component and does
 > not affect the parent. Treat props as read-only and notify the parent with
